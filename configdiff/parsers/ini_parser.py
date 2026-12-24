@@ -21,7 +21,9 @@ class IniParser(BaseParser):
         except OSError as exc:
             raise ValueError(f"Cannot read {path}: {exc}") from exc
 
-        cp = configparser.ConfigParser()
+        # Disable interpolation so literal '%' values (e.g. "50%") parse as-is
+        # instead of raising InterpolationSyntaxError.
+        cp = configparser.ConfigParser(interpolation=None)
         try:
             cp.read_string(text, source=str(path))
         except configparser.Error as exc:

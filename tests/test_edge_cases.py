@@ -151,13 +151,13 @@ class TestMalformedInput:
         code = run([str(fake), str(real)])
         assert code == EXIT_ERROR
 
-    def test_format_mismatch_returns_error(self, tmp_path: Path) -> None:
+    def test_cross_format_empty_configs_match(self, tmp_path: Path) -> None:
         j = tmp_path / "a.json"
         y = tmp_path / "b.yaml"
         j.write_text("{}", encoding="utf-8")
         y.write_text("{}\n", encoding="utf-8")
         code = run([str(j), str(y)])
-        assert code == EXIT_ERROR
+        assert code == EXIT_NO_CHANGES
 
     def test_unknown_extension_returns_error(self, tmp_path: Path) -> None:
         a = tmp_path / "a.xyz"
@@ -190,6 +190,35 @@ class TestSpecialCharacters:
             {"a.b.c": "new"},
         )
         assert result.has_changes
+        assert result.entries[0].path == '["a.b.c"]'
+
+    def test_dotted_key_does_not_collide_with_nested_path(self) -> None:
+        dotted = compare({"a.b": 1}, {"a.b": 2})
+        nested = compare({"a": {"b": 1}}, {"a": {"b": 2}})
+        assert dotted.entries[0].path == '["a.b"]'
+        assert nested.entries[0].path == "a.b"
+        both = compare(
+            {"a.b": 1, "a": {"b": 10}},
+            {"a.b": 2, "a": {"b": 20}},
+        )
+        assert {entry.path for entry in both.entries} == {'["a.b"]', "a.b"}
+
+    def test_bracket_key_is_quoted(self) -> None:
+        result = compare({"x[0]": "old"}, {"x[0]": "new"})
+        assert result.entries[0].path == '["x[0]"]'
+
+    def test_tuple_key_uses_json_array_path(self) -> None:
+        result = compare({(1, 2): "old"}, {(1, 2): "new"})
+        assert result.entries[0].path == "[[1, 2]]"
+
+    def test_non_json_key_uses_repr_path(self) -> None:
+        class WeirdKey:
+            def __repr__(self) -> str:
+                return "WeirdKey()"
+
+        key = WeirdKey()
+        result = compare({key: "old"}, {key: "new"})
+        assert result.entries[0].path == "[WeirdKey()]"
 
     def test_special_chars_file(self) -> None:
         before = DATASETS / "edge_cases" / "special_chars.yaml"

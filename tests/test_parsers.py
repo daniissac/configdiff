@@ -61,6 +61,13 @@ class TestYamlParser:
         with pytest.raises(ValueError, match="Expected a YAML mapping"):
             self.parser.parse(lst)
 
+    def test_mixed_key_types(self, tmp_path: Path) -> None:
+        path = tmp_path / "mixed.yaml"
+        path.write_text("1: one\nfoo: bar\n", encoding="utf-8")
+        data = self.parser.parse(path)
+        assert data[1] == "one"
+        assert data["foo"] == "bar"
+
 
 class TestTomlParser:
     parser = TomlParser()
@@ -92,6 +99,21 @@ class TestIniParser:
     def test_parse_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             self.parser.parse(tmp_path / "nope.ini")
+
+    def test_literal_percent_values(self, tmp_path: Path) -> None:
+        path = tmp_path / "percent.ini"
+        path.write_text("[section]\nvalue = 50%\n", encoding="utf-8")
+        data = self.parser.parse(path)
+        assert data["section"]["value"] == "50%"
+
+    def test_percent_interpolation_syntax_is_literal(self, tmp_path: Path) -> None:
+        path = tmp_path / "interp.ini"
+        path.write_text(
+            "[section]\nname = world\ngreeting = hello %(name)s\n",
+            encoding="utf-8",
+        )
+        data = self.parser.parse(path)
+        assert data["section"]["greeting"] == "hello %(name)s"
 
 
 class TestParserRegistry:

@@ -57,7 +57,7 @@ For anyone managing router configs, Kubernetes manifests, Terraform variables, o
 | **Structure-aware diff** | Recursive deep comparison of dicts, lists, and scalars -- not lines of text |
 | **4 formats out of the box** | JSON, YAML, TOML, INI with auto-detection from file extension |
 | **Change classification** | Every change is categorised: `added`, `removed`, `modified`, `type_changed` |
-| **Dot-notation paths** | Changes reported as `bgp.neighbors[0].remote_as` for precise identification |
+| **Dot-notation paths** | Changes reported as `bgp.neighbors[0].remote_as`; keys with dots use bracket quoting such as `metadata.annotations["deployment.kubernetes.io/revision"]` |
 | **List order control** | `--ignore-order` to treat `[a, b]` and `[b, a]` as equivalent |
 | **Multiple output formats** | Human-readable text (with colour), machine-readable JSON, machine-readable YAML |
 | **CI/CD exit codes** | `0` = no changes, `1` = changes detected, `2` = error |
@@ -231,7 +231,7 @@ usage: configdiff [-h] [-f {text,json,yaml}] [--ignore-order]
 | `BEFORE` | Path to the original (before) config file |
 | `AFTER` | Path to the updated (after) config file |
 | `-f, --format` | Output format: `text` (default), `json`, `yaml` |
-| `--ignore-order` | Treat lists as unordered (ignore element position) |
+| `--ignore-order` | Treat lists as unordered multisets (ignore element position) |
 | `-o, --output-file` | Write output to a file instead of stdout |
 | `-v, --verbose` | Enable debug logging to stderr |
 | `-V, --version` | Show version and exit |
@@ -253,7 +253,7 @@ usage: configdiff [-h] [-f {text,json,yaml}] [--ignore-order]
 | TOML | `.toml` | `tomllib` (stdlib, 3.11+) |
 | INI | `.ini`, `.cfg`, `.conf` | `configparser` (stdlib) |
 
-Both files must use the same format. Format is auto-detected from the file extension.
+Format is auto-detected from each file extension. Files may use different formats (for example JSON vs YAML); both are parsed into mappings and compared semantically.
 
 ---
 
@@ -380,6 +380,10 @@ pytest
 
 # With coverage
 pytest --cov=configdiff --cov-report=term-missing
+
+# Lint and type check
+ruff check .
+mypy configdiff
 
 # Single module
 pytest tests/test_diff_engine.py -v

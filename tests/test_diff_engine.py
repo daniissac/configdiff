@@ -111,6 +111,38 @@ class TestListChanges:
         )
         assert result.has_changes
 
+    def test_ignore_order_insertion_is_single_added(self) -> None:
+        result = compare(
+            {"a": [1, 2, 3]},
+            {"a": [0, 1, 2, 3]},
+            ignore_order=True,
+        )
+        assert len(result.entries) == 1
+        entry = result.entries[0]
+        assert entry.change_type is ChangeType.ADDED
+        assert entry.new_value == 0
+
+    def test_ignore_order_removal_is_single_removed(self) -> None:
+        result = compare(
+            {"a": [1, 2, 3, 4]},
+            {"a": [1, 3, 4]},
+            ignore_order=True,
+        )
+        assert len(result.entries) == 1
+        entry = result.entries[0]
+        assert entry.change_type is ChangeType.REMOVED
+        assert entry.old_value == 2
+
+    def test_ignore_order_duplicate_multiset(self) -> None:
+        result = compare(
+            {"a": [1, 1, 2]},
+            {"a": [1, 2]},
+            ignore_order=True,
+        )
+        assert len(result.entries) == 1
+        assert result.entries[0].change_type is ChangeType.REMOVED
+        assert result.entries[0].old_value == 1
+
 
 class TestEdgeCases:
     def test_both_empty(self) -> None:
@@ -129,6 +161,19 @@ class TestEdgeCases:
     def test_dict_to_scalar_type_change(self) -> None:
         result = compare({"a": {"nested": 1}}, {"a": "flat"})
         assert result.entries[0].change_type is ChangeType.TYPE_CHANGED
+
+    def test_mixed_int_str_keys_do_not_crash(self) -> None:
+        before = {1: "one", 2: "two", "foo": "bar"}
+        after = {1: "one", 2: "two", "foo": "baz"}
+        result = compare(before, after)
+        assert result.has_changes
+        assert len(result.entries) == 1
+        assert result.entries[0].path == "foo"
+        assert result.entries[0].new_value == "baz"
+
+    def test_non_string_keys_use_bracket_paths(self) -> None:
+        result = compare({1: "old"}, {1: "new"})
+        assert result.entries[0].path == "[1]"
 
 
 class TestDiffResult:

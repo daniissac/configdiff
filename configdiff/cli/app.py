@@ -52,7 +52,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--ignore-order",
         action="store_true",
         default=False,
-        help="Ignore list ordering when comparing arrays.",
+        help="Ignore list ordering when comparing arrays (multiset semantics).",
     )
     parser.add_argument(
         "-o",
@@ -104,30 +104,31 @@ def run(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         return _error(str(exc))
 
-    if before_format != after_format:
-        return _error(
-            f"Format mismatch: {before_path} is {before_format}, "
-            f"but {after_path} is {after_format}. "
-            "Both files must use the same configuration format."
-        )
-
-    fmt_parser = ParserRegistry.get_parser(before_format)
+    before_parser = ParserRegistry.get_parser(before_format)
+    after_parser = ParserRegistry.get_parser(after_format)
 
     try:
-        before_data = fmt_parser.parse(before_path)
-        after_data = fmt_parser.parse(after_path)
+        before_data = before_parser.parse(before_path)
+        after_data = after_parser.parse(after_path)
     except (ValueError, FileNotFoundError) as exc:
         return _error(str(exc))
+
+    metadata = {
+        "before": str(before_path),
+        "after": str(after_path),
+        "before_format": before_format,
+        "after_format": after_format,
+    }
+    if before_format == after_format:
+        metadata["format"] = before_format
+    else:
+        metadata["format"] = f"{before_format}/{after_format}"
 
     result = compare(
         before_data,
         after_data,
         ignore_order=args.ignore_order,
-        metadata={
-            "before": str(before_path),
-            "after": str(after_path),
-            "format": before_format,
-        },
+        metadata=metadata,
     )
 
     try:

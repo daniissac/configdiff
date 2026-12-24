@@ -2,26 +2,65 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
+from collections import defaultdict
 from typing import Any
 
 from configdiff.diff_engine.models import ChangeType, DiffEntry, DiffResult
 
 logger = logging.getLogger(__name__)
 
+# Keys that can be joined with dots without colliding with nested paths or
+# list-index syntax. Anything else is emitted in bracket/quoted form.
+_SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9_/-]+$")
+
 
 def _sort_key(item: Any) -> str:
     """Return a deterministic key that ignores mapping and nested-list order."""
+    normalized: object
     if isinstance(item, dict):
         normalized = tuple(
-            (repr(key), _sort_key(value))
-            for key, value in sorted(item.items(), key=lambda pair: repr(pair[0]))
+            (_sort_key(key), _sort_key(value))
+            for key, value in sorted(item.items(), key=lambda pair: _sort_key(pair[0]))
         )
     elif isinstance(item, list):
-        normalized = tuple(sorted(map(_sort_key, item)))
+        normalized = tuple(sorted(_sort_key(element) for element in item))
     else:
         normalized = (type(item).__qualname__, repr(item))
     return repr(normalized)
+
+
+def _mapping_key_sort(key: Any) -> str:
+    """Sort mapping keys of mixed types without raising ``TypeError``."""
+    return _sort_key(key)
+
+
+def format_path_key(key: Any) -> str:
+    """Render one mapping key for use in a dotted/bracket diff path.
+
+    Simple identifier-like string keys stay bare (``hostname``). Keys that
+    contain dots, brackets, quotes, or non-string types are emitted in
+    bracket notation so ``{"a.b": 1}`` is distinct from ``{"a": {"b": 1}}``.
+    """
+    if isinstance(key, str) and key and _SAFE_KEY_RE.fullmatch(key):
+        return key
+    if isinstance(key, str):
+        return f"[{json.dumps(key, ensure_ascii=False)}]"
+    try:
+        encoded = json.dumps(key)
+    except (TypeError, ValueError):
+        encoded = repr(key)
+    return f"[{encoded}]"
+
+
+def join_path(path: str, key: Any) -> str:
+    """Append *key* to *path* using dotted or bracket notation as needed."""
+    segment = format_path_key(key)
+    if segment.startswith("["):
+        return f"{path}{segment}" if path else segment
+    return f"{path}.{segment}" if path else segment
 
 
 def _deep_diff(
@@ -63,8 +102,8 @@ def _deep_diff(
 
 
 def _diff_dicts(
-    before: dict[str, Any],
-    after: dict[str, Any],
+    before: dict[Any, Any],
+    after: dict[Any, Any],
     path: str,
     *,
     ignore_order: bool,
@@ -72,8 +111,8 @@ def _diff_dicts(
     entries: list[DiffEntry] = []
     all_keys = set(before) | set(after)
 
-    for key in sorted(all_keys):
-        child_path = f"{path}.{key}" if path else key
+    for key in sorted(all_keys, key=_mapping_key_sort):
+        child_path = join_path(path, key)
 
         if key not in before:
             entries.append(
@@ -112,8 +151,7 @@ def _diff_lists(
     ignore_order: bool,
 ) -> list[DiffEntry]:
     if ignore_order:
-        before = sorted(before, key=_sort_key)
-        after = sorted(after, key=_sort_key)
+        return _diff_lists_unordered(before, after, path)
 
     entries: list[DiffEntry] = []
     max_len = max(len(before), len(after))
@@ -150,9 +188,74 @@ def _diff_lists(
     return entries
 
 
+def _diff_lists_unordered(
+    before: list[Any],
+    after: list[Any],
+    path: str,
+) -> list[DiffEntry]:
+    """Compare lists as multisets, then pair leftover items for nested diffs.
+
+    Identical items (including nested structure, ignoring mapping/list order)
+    cancel out. Inserting or removing one element therefore yields a single
+    ADDED or REMOVED entry instead of a cascade of index-shifted MODIFIED
+    entries. Remaining unmatched items are paired in canonical order so a
+    changed object still produces nested field diffs.
+    """
+    before_groups: dict[str, list[int]] = defaultdict(list)
+    after_groups: dict[str, list[int]] = defaultdict(list)
+    for index, item in enumerate(before):
+        before_groups[_sort_key(item)].append(index)
+    for index, item in enumerate(after):
+        after_groups[_sort_key(item)].append(index)
+
+    unmatched_before: list[int] = []
+    unmatched_after: list[int] = []
+    for key in set(before_groups) | set(after_groups):
+        before_idxs = before_groups.get(key, [])
+        after_idxs = after_groups.get(key, [])
+        matched = min(len(before_idxs), len(after_idxs))
+        unmatched_before.extend(before_idxs[matched:])
+        unmatched_after.extend(after_idxs[matched:])
+
+    unmatched_before.sort(key=lambda index: _sort_key(before[index]))
+    unmatched_after.sort(key=lambda index: _sort_key(after[index]))
+
+    entries: list[DiffEntry] = []
+    paired = min(len(unmatched_before), len(unmatched_after))
+    for offset in range(paired):
+        after_index = unmatched_after[offset]
+        entries.extend(
+            _deep_diff(
+                before[unmatched_before[offset]],
+                after[after_index],
+                f"{path}[{after_index}]",
+                ignore_order=True,
+            )
+        )
+
+    for after_index in unmatched_after[paired:]:
+        entries.append(
+            DiffEntry(
+                path=f"{path}[{after_index}]",
+                change_type=ChangeType.ADDED,
+                new_value=after[after_index],
+            )
+        )
+    for before_index in unmatched_before[paired:]:
+        entries.append(
+            DiffEntry(
+                path=f"{path}[{before_index}]",
+                change_type=ChangeType.REMOVED,
+                old_value=before[before_index],
+            )
+        )
+
+    return entries
+
+
 def compare(
-    before: dict[str, Any],
-    after: dict[str, Any],
+    before: dict[Any, Any],
+    after: dict[Any, Any],
     *,
     ignore_order: bool = False,
     metadata: dict[str, Any] | None = None,

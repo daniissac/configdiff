@@ -28,13 +28,28 @@ class TestCLIBasic:
         code = run([str(existing), str(tmp_path / "missing.json")])
         assert code == EXIT_ERROR
 
-    def test_format_mismatch(self, tmp_path: Path) -> None:
+    def test_cross_format_identical_values(self, tmp_path: Path) -> None:
         a = tmp_path / "a.json"
         b = tmp_path / "b.yaml"
         a.write_text('{"x": 1}', encoding="utf-8")
         b.write_text("x: 1\n", encoding="utf-8")
         code = run([str(a), str(b)])
-        assert code == EXIT_ERROR
+        assert code == EXIT_NO_CHANGES
+
+    def test_cross_format_detects_changes(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        a = tmp_path / "a.json"
+        b = tmp_path / "b.yaml"
+        a.write_text('{"x": 1, "y": "old"}', encoding="utf-8")
+        b.write_text("x: 1\ny: new\n", encoding="utf-8")
+        code = run([str(a), str(b), "--format", "json"])
+        assert code == EXIT_CHANGES
+        data = json.loads(capsys.readouterr().out)
+        assert data["metadata"]["before_format"] == "json"
+        assert data["metadata"]["after_format"] == "yaml"
+        assert data["metadata"]["format"] == "json/yaml"
+        assert data["changes"][0]["path"] == "y"
 
 
 class TestCLIFormats:
@@ -83,6 +98,20 @@ class TestCLIFlags:
         code = run([str(before), str(after), "--verbose"])
         assert code in (EXIT_NO_CHANGES, EXIT_CHANGES)
 
+    def test_repeated_run_does_not_duplicate_log_handlers(
+        self, tmp_json: tuple[Path, Path]
+    ) -> None:
+        import logging
+
+        before, after = tmp_json
+        logger = logging.getLogger("configdiff")
+        run([str(before), str(after), "--verbose"])
+        handler_count = len(logger.handlers)
+        run([str(before), str(after), "--verbose"])
+        run([str(before), str(after), "--verbose"])
+        assert len(logger.handlers) == handler_count
+        assert handler_count >= 1
+
 
 class TestCLITomlIni:
     def test_toml_diff(self, tmp_toml: tuple[Path, Path]) -> None:
@@ -93,4 +122,12 @@ class TestCLITomlIni:
     def test_ini_diff(self, tmp_ini: tuple[Path, Path]) -> None:
         before, after = tmp_ini
         code = run([str(before), str(after)])
+        assert code == EXIT_CHANGES
+
+    def test_mixed_yaml_key_types(self, tmp_path: Path) -> None:
+        before = tmp_path / "before.yaml"
+        after = tmp_path / "after.yaml"
+        before.write_text("1: one\nfoo: bar\n", encoding="utf-8")
+        after.write_text("1: uno\nfoo: bar\n", encoding="utf-8")
+        code = run([str(before), str(after), "--format", "json"])
         assert code == EXIT_CHANGES

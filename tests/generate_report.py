@@ -222,11 +222,19 @@ def generate_report() -> None:
         ),
         ("Malformed input rejection", "PASS", "Invalid JSON/YAML returns EXIT_ERROR (code 2)"),
         ("Unicode support", "PASS", "Emoji, accented chars, special escapes handled"),
-        ("Keys with dots", "PASS", 'Keys like \"a.b.c\" work (path uses same dot notation)'),
+        (
+            "Keys with dots",
+            "PASS",
+            'Keys like "a.b.c" use bracket paths and do not collide with nesting',
+        ),
         ("Deep nesting (6+ levels)", "PASS", "No stack/recursion issues"),
         ("Large lists (100+ items)", "PASS", "Index-based comparison works correctly"),
         ("Order-sensitive by default", "PASS", "Reordered lists correctly show per-index diffs"),
-        ("--ignore-order flag", "PASS", "Sorted comparison eliminates false positives"),
+        (
+            "--ignore-order flag",
+            "PASS",
+            "Multiset matching reports insertions/removals without index-shift noise",
+        ),
     ]
     for finding, st_, note in findings:
         report.append(f"| {finding} | {st_} | {note} |")
@@ -234,22 +242,18 @@ def generate_report() -> None:
     report.append("\n---\n")
     report.append("## 6. Recommendations\n")
     report.append("""
-1. **Key path ambiguity**: Keys containing dots (e.g., `a.b.c`) produce paths
-   indistinguishable from nested keys (`a` > `b` > `c`). Consider a bracket
-   or quoting notation for literal dots in paths.
+1. **List diff strategy**: Order-sensitive comparison is still index-based, so
+   inserting or removing an item mid-list can produce noisy per-index diffs.
+   `--ignore-order` now uses multiset matching for that case.
 
-2. **List diff strategy**: Index-based comparison can produce noisy diffs when
-   items are inserted/removed mid-list. Consider an optional content-aware
-   matching strategy (e.g., match by `id` or `name` field).
+2. **ignore-order leftover pairing**: After identical items cancel out,
+   unmatched leftovers are paired in canonical order. A semantic identity key
+   (`id` / `name`) would improve diffs for heterogeneous lists of objects.
 
-3. **ignore-order on dicts-in-lists**: When `--ignore-order` is used with lists
-   of objects, the sort is by string representation. A semantic key-based sort
-   would improve accuracy for heterogeneous lists.
-
-4. **Performance**: All datasets complete under 500ms. The large config
+3. **Performance**: All datasets complete under 500ms. The large config
    (500+ keys) processes in under 50ms. No scaling concerns at current sizes.
 
-5. **CI readiness**: The tool is deterministic, produces structured exit codes,
+4. **CI readiness**: The tool is deterministic, produces structured exit codes,
    and generates machine-readable JSON output — fully CI/CD compatible.
 """)
 

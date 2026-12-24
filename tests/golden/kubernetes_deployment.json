@@ -6,7 +6,7 @@
   "total_changes": 21,
   "changes": [
     {
-      "path": "metadata.annotations.deployment.kubernetes.io/revision",
+      "path": "metadata.annotations[\"deployment.kubernetes.io/revision\"]",
       "type": "modified",
       "old": "3",
       "new": "4"
